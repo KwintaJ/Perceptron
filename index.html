@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="pl">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Digit Perceptron</title>
+    <style>
+        html,body { height:100%; margin:0; display:flex; align-items:center; justify-content:center; }
+        canvas { box-shadow: 0 6px 18px rgba(0,0,0,0.12); }
+        input[type="text"] { width:600px; margin-top:12px; font-size:14px; padding:8px; box-sizing:border-box; }
+    </style>
+</head>
+<body>
+    <div style="display:flex; flex-direction:column; align-items:center;">
+        <canvas id="grid" width="600" height="600" tabindex="0"></canvas>
+        <input id="cmd" type="text" placeholder="label N - label this image | predict | clear | show - show weights | epochs N — batch train" />
+    </div>
+
+    <script>
+
+        const CANVAS_SIZE = 600;
+        const GRID_N = 12;
+        const CELL = CANVAS_SIZE / GRID_N; // 50
+
+        const canvas = document.getElementById('grid');
+        const ctx = canvas.getContext('2d');
+        const cmd = document.getElementById('cmd');
+
+        let cells = new Uint8Array(GRID_N * GRID_N);
+
+        dataset = [];
+
+
+        const DIM = GRID_N * GRID_N + 1; // +1 dla bias
+        const weights = [];
+        for (let k = 0; k < 10; ++k) {
+            const w = new Float32Array(DIM);
+            for (let i = 0; i < DIM; ++i) {
+                w[i] = (Math.random() - 0.5) * 0.01;
+            }
+            weights.push(w);
+        }
+
+        // obsluga rysowania
+        function drawGrid() {
+            ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+            for (let y = 0; y < GRID_N; ++y) {
+                for (let x = 0; x < GRID_N; ++x) {
+                    const idx = y * GRID_N + x;
+                    if (cells[idx]) {
+                        ctx.fillStyle = '#000000';
+                        ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+                    } else {
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+                    }
+
+                    ctx.strokeStyle = '#e0e0e0';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(x * CELL + 0.5, y * CELL + 0.5, CELL, CELL);
+                }
+            }
+        }
+
+        canvas.addEventListener('click', (ev) => {
+            const rect = canvas.getBoundingClientRect();
+            const cx = ev.clientX - rect.left;
+            const cy = ev.clientY - rect.top;
+            const gx = Math.floor(cx / CELL);
+            const gy = Math.floor(cy / CELL);
+            if (gx >= 0 && gx < GRID_N && gy >= 0 && gy < GRID_N) {
+                const idx = gy * GRID_N + gx;
+                cells[idx] = cells[idx] ? 0 : 1;
+                drawGrid();
+            }
+        });
+
+        function inputVectorFromCells() {
+            const v = new Float32Array(DIM);
+            for (let i = 0; i < GRID_N * GRID_N; ++i) v[i] = cells[i] ? 1.0 : 0.0;
+            v[DIM - 1] = 1.0; // bias
+            return v;
+        }
+
+        //===============================================================
+        // perceptron
+
+        function predictRaw(xvec) {
+            const scores = new Float32Array(10);
+
+            for (let k = 0; k < 10; ++k) {
+                let s = 0.0;
+                const w = weights[k];
+                for (let i = 0; i < DIM; ++i) {
+                    s += w[i] * xvec[i];  
+                }
+                scores[k] = s;
+            }
+
+            let best = 0;
+            for (let k = 1; k < 10; ++k) {
+                if (scores[k] > scores[best]) best = k;
+            }
+
+            return {scores, pred: best};
+        }
+
+        function perceptronUpdate(xvec, y, eta=0.1) {
+            const {scores, pred} = predictRaw(xvec);
+
+            for (let k = 0; k < 10; ++k) {
+                const target = (k === y) ? 1 : -1;
+                const output = scores[k] >= 0 ? 1 : -1;
+
+                if (output !== target) {
+                    const w = weights[k];
+
+                    for (let i = 0; i < DIM; ++i) {
+                        w[i] += eta * target * xvec[i];
+                    }
+                }
+            }
+        }
+
+        //===============================================================
+
+        function addExampleAndTrain(label) {
+            const xvec = inputVectorFromCells();
+
+            dataset.push({x: xvec.slice(0, DIM), y: label});
+            perceptronUpdate(xvec, label, 0.15);
+
+            drawResultText(`Saved as ${label}`);
+        }
+
+        function trainEpochs(epochs=5) {
+            if (dataset.length === 0) {
+                drawResultText('No data to train on'); 
+                return;
+            }
+            for (let e = 0; e < epochs; ++e) {
+                for (let i = dataset.length - 1; i > 0; --i) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    const tmp = dataset[i];
+                    dataset[i] = dataset[j];
+                    dataset[j] = tmp;
+                }
+                for (const ex of dataset) {
+                    perceptronUpdate(ex.x, ex.y, 0.08);
+                }
+            }
+            drawResultText(`Training ${epochs} epochs on ${dataset.length} examples`);
+        }
+
+        function predictAndShow() {
+            const xvec = inputVectorFromCells();
+            const res = predictRaw(xvec);
+            drawResultText(`Prediction: ${res.pred}`);
+        }
+
+        function drawResultText(text) {
+            drawGrid();
+            ctx.fillStyle = 'rgba(255,255,255,0.85)';
+            ctx.fillRect(CANVAS_SIZE - 560, 6, 154, 26);
+            ctx.fillStyle = '#000000';
+            ctx.font = '16px sans-serif';
+            ctx.fillText(text, CANVAS_SIZE - 560, 24);
+        }
+
+        function clearCells() { 
+            cells.fill(0); drawGrid(); 
+        }
+        
+        function showWeightsFor(k) {
+            const w = weights[k];
+            const min = Math.min(...w.slice(0, DIM-1));
+            const max = Math.max(...w.slice(0, DIM-1));
+            for (let y = 0; y < GRID_N; ++y) {
+                for (let x = 0; x < GRID_N; ++x) {
+                    const idx = y * GRID_N + x;
+                    const val = (w[idx] - min) / (max - min + 1e-9);
+                    const color = Math.round((1-val)*255);
+                    ctx.fillStyle = `rgb(${color},${color},${color})`;
+                    ctx.fillRect(x*CELL, y*CELL, CELL, CELL);
+                    ctx.strokeStyle = '#e0e0e0'; ctx.strokeRect(x*CELL + 0.5, y*CELL + 0.5, CELL, CELL);
+                }
+            }
+            ctx.fillStyle = 'rgba(255,255,255,0.9)';
+            ctx.fillRect(CANVAS_SIZE - 160, 6, 154, 40);
+            ctx.fillStyle = '#000'; ctx.font = '14px sans-serif';
+            ctx.fillText(`class ${k} bias ${w[DIM-1].toFixed(3)}`, CANVAS_SIZE - 152, 24);
+        }
+
+        function handleCommand(str) {
+            if (!str) return;
+            const parts = str.split(/\s+/);
+            const c = parts[0].toLowerCase();
+            if (c === 'label') {
+                const lab = parseInt(parts[1]);
+                if (Number.isInteger(lab) && lab >= 0 && lab <= 9) {
+                    addExampleAndTrain(lab);
+                } else drawResultText('Error! Use: label N (0..9)');
+            } else if (c === 'predict') {
+                predictAndShow();
+            } else if (c === 'clear') {
+                clearCells();
+            } else if (c === 'show') {
+                const k = parts.length > 1 ? parseInt(parts[1]) : null;
+                if (k !== null && Number.isInteger(k) && k >= 0 && k <= 9) showWeightsFor(k);
+                else drawResultText('Error! Use: show N (0..9)');
+            } else if (c === 'epochs') {
+                const e = parts.length > 1 ? parseInt(parts[1]) : 5;
+                if (Number.isInteger(e) && e > 0) trainEpochs(e);
+                else drawResultText('Error! Use: epochs N');
+            } else if (c === 'printdataset') {
+                console.log(dataset);
+            } else if (c === 'help') {
+                drawResultText('Komendy: label, predict, clear, invert, show, epochs');
+            } else {
+                drawResultText('Wrong command. Use \'help\' to see allowed commands');
+            }
+        }
+
+        cmd.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                const value = cmd.value.trim();
+                cmd.value = '';
+                handleCommand(value);
+            }
+        });
+
+        clearCells();
+
+        window.addEventListener('keydown', (ev) => {
+            if (ev.key === '/') { 
+                ev.preventDefault(); 
+                predictAndShow(); 
+            }
+        });
+
+    </script>
+</body>
+</html>
